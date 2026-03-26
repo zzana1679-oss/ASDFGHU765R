@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Family Tree Pro - Auto Save</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        :root {
+            --font-main: -apple-system, system-ui, sans-serif;
+            --ios-blue: #007AFF;
+            --color-1: #007AFF; /* Blue */
+            --color-2: #34C759; /* Green */
+            --color-3: #FF3B30; /* Red */
+            --color-4: #000000; /* Black */
+        }
+
+        body {
+            background-color: #ffffff;
+            font-family: var(--font-main);
+            margin: 0; padding: 20px;
+            text-align: center;
+        }
+
+        .header-ui { margin-bottom: 20px; }
+        .header-ui h2 { font-size: 24px; font-weight: 800; margin: 0; }
+        .header-ui p { font-size: 12px; color: #888; }
+
+        /* Floating Buttons */
+        .controls {
+            position: fixed; bottom: 20px; right: 20px;
+            display: flex; flex-direction: column; gap: 10px; z-index: 1000;
+        }
+
+        .btn-action {
+            padding: 12px 20px; background: var(--ios-blue);
+            color: white; border: none; border-radius: 50px;
+            font-weight: bold; font-size: 14px; cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        .btn-reset { background: #8e8e93; }
+
+        /* Tree Structure */
+        #capture-area {
+            background: white; padding: 60px 20px;
+            display: inline-block; min-width: 100%;
+            overflow-x: auto; text-align: center;
+        }
+
+        .tree { display: inline-block; white-space: nowrap; }
+        .tree ul {
+            padding-top: 40px; position: relative;
+            display: flex; justify-content: center;
+            list-style: none; padding: 0; margin: 0;
+        }
+
+        .tree li {
+            text-align: center; list-style-type: none;
+            position: relative; padding: 20px 5px 0 5px;
+        }
+
+        /* Connecting Lines */
+        .tree li::before, .tree li::after {
+            content: ''; position: absolute; top: 0; right: 50%;
+            border-top: 2px solid var(--branch-color, #555);
+            width: 50%; height: 20px;
+        }
+        .tree li::after { right: auto; left: 50%; border-left: 2px solid var(--branch-color, #555); }
+        .tree li:only-child::after, .tree li:only-child::before { display: none; }
+        .tree li:only-child { padding-top: 0; }
+        .tree li:first-child::before, .tree li:last-child::after { border: 0 none; }
+        .tree li:last-child::before { border-right: 2px solid var(--branch-color, #555); border-radius: 0 10px 0 0; }
+        .tree li:first-child::after { border-radius: 10px 0 0 0; }
+        .tree ul ul::before {
+            content: ''; position: absolute; top: 0; left: 50%;
+            border-left: 2px solid var(--branch-color, #555);
+            width: 0; height: 20px;
+        }
+
+        /* Node Styling */
+        .node-text {
+            position: relative; display: inline-block;
+            padding: 5px 12px; z-index: 10; cursor: pointer;
+            background: white; transition: 0.2s;
+        }
+
+        .name-display {
+            border: none; text-align: center; font-weight: 700; font-size: 16px;
+            outline: none; background: transparent;
+            color: var(--branch-color, #000); min-width: 40px;
+        }
+
+        .root-node .name-display { font-size: 22px; font-weight: 900; color: #000; }
+
+        /* Pop-up Menu (+ and x) */
+        .btn-group {
+            position: absolute; top: -35px; left: 50%;
+            transform: translateX(-50%);
+            display: none; justify-content: center; gap: 8px;
+            background: #f0f0f0; padding: 5px 10px;
+            border-radius: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+
+        .active-node .btn-group { display: flex; }
+        .circle-btn {
+            border-radius: 50%; width: 26px; height: 26px;
+            cursor: pointer; border: none; font-weight: bold;
+            display: flex; align-items: center; justify-content: center; color: white;
+        }
+        .add-btn { background: #34C759; font-size: 20px; }
+        .del-btn { background: #FF3B30; font-size: 14px; }
+
+        /* Color Classes */
+        .b-1 { --branch-color: var(--color-1); }
+        .b-2 { --branch-color: var(--color-2); }
+        .b-3 { --branch-color: var(--color-3); }
+        .b-4 { --branch-color: var(--color-4); }
+
+        [contenteditable]:empty:before { content: "Name"; opacity: 0.3; }
+    </style>
+</head>
+<body onclick="closeAll()">
+
+    <div class="header-ui">
+        <h2>Persistent Family Tree</h2>
+        <p>Auto-Saves your names. Blue, Green, Red, and Black branches.</p>
+    </div>
+
+    <div id="capture-area">
+        <div class="tree" id="tree-container">
+            <!-- Tree will be loaded here -->
+        </div>
+    </div>
+
+    <div class="controls">
+        <button class="btn-action" onclick="downloadPDF()">💾 Save PDF</button>
+        <button class="btn-action btn-reset" onclick="resetTree()">🔄 Reset All</button>
+    </div>
+
+    <script>
+        // Initial Data Structure
+        let treeData = JSON.parse(localStorage.getItem('zana_tree_v1')) || {
+            id: "root",
+            name: "Ancestor",
+            colorClass: "",
+            children: []
+        };
+
+        const colors = ['b-1', 'b-2', 'b-3', 'b-4'];
+
+        function renderTree() {
+            const container = document.getElementById('tree-container');
+            container.innerHTML = `<ul>${generateHTML(treeData)}</ul>`;
+            saveToStorage();
+        }
+
+        function generateHTML(node) {
+            const isRoot = node.id === "root";
+            const childrenHTML = node.children.map(child => generateHTML(child)).join('');
+            
+            return `
+                <li class="${node.colorClass}">
+                    <div class="node-text ${isRoot ? 'root-node' : ''}" data-id="${node.id}" onclick="toggleNode(event, this)">
+                        <div class="name-display" contenteditable="true" oninput="updateName('${node.id}', this.innerText)">${node.name}</div>
+                        <div class="btn-group">
+                            <button class="circle-btn add-btn" onclick="addChild(event, '${node.id}')">+</button>
+                            ${!isRoot ? `<button class="circle-btn del-btn" onclick="deleteNode(event, '${node.id}')">✕</button>` : ''}
+                        </div>
+                    </div>
+                    ${node.children.length > 0 ? `<ul>${childrenHTML}</ul>` : ''}
+                </li>
+            `;
+        }
+
+        function updateName(id, newName) {
+            findAndAction(treeData, id, (node) => {
+                node.name = newName;
+            });
+            saveToStorage();
+        }
+
+        function addChild(e, parentId) {
+            e.stopPropagation();
+            findAndAction(treeData, parentId, (node) => {
+                let color = node.colorClass;
+                if(parentId === "root") {
+                    color = colors[node.children.length % 4];
+                }
+                node.children.push({
+                    id: "n-" + Date.now(),
+                    name: "",
+                    colorClass: color,
+                    children: []
+                });
+            });
+            renderTree();
+        }
+
+        function deleteNode(e, id) {
+            e.stopPropagation();
+            if(!confirm("Delete this branch?")) return;
+            
+            const removeRecursive = (parent) => {
+                parent.children = parent.children.filter(child => {
+                    if(child.id === id) return false;
+                    removeRecursive(child);
+                    return true;
+                });
+            };
+            removeRecursive(treeData);
+            renderTree();
+        }
+
+        function findAndAction(node, id, action) {
+            if(node.id === id) {
+                action(node);
+                return true;
+            }
+            for(let child of node.children) {
+                if(findAndAction(child, id, action)) return true;
+            }
+            return false;
+        }
+
+        function toggleNode(e, el) {
+            e.stopPropagation();
+            const wasActive = el.classList.contains('active-node');
+            document.querySelectorAll('.node-text').forEach(n => n.classList.remove('active-node'));
+            if(!wasActive) el.classList.add('active-node');
+        }
+
+        function closeAll() {
+            document.querySelectorAll('.node-text').forEach(n => n.classList.remove('active-node'));
+        }
+
+        function saveToStorage() {
+            localStorage.setItem('zana_tree_v1', JSON.stringify(treeData));
+        }
+
+        function resetTree() {
+            if(confirm("This will erase EVERYTHING. Are you sure?")) {
+                localStorage.removeItem('zana_tree_v1');
+                location.reload();
+            }
+        }
+
+        async function downloadPDF() {
+            closeAll();
+            const btn = event.target;
+            btn.innerText = "Wait...";
+            const canvas = await html2canvas(document.getElementById('capture-area'), { scale: 3 });
+            const imgData = canvas.toDataURL('image/png');
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF({
+                orientation: canvas.width > canvas.height ? 'l' : 'p',
+                unit: 'px',
+                format: [canvas.width, canvas.height]
+            });
+            pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+            pdf.save("family-tree.pdf");
+            btn.innerText = "💾 Save PDF";
+        }
+
+        // Initialize
+        renderTree();
+    </script>
+</body>
+</html>
